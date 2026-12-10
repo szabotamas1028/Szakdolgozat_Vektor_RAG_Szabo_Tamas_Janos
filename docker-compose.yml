@@ -1,0 +1,114 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17-trixie
+    container_name: lawdb
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: lawdb-pgadmin
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+  
+  ollama:
+    image: ollama/ollama:latest
+    container_name: law-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  scraper:
+    build:
+      context: ./scraper
+    container_name: law-scraper
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_EMBED_MODEL: qwen3-embedding:0.6b
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"      # inside the Docker network; .env POSTGRES_PORT is only the host port
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    volumes:
+      - ./scraper/app:/app
+    command: python /app/main.py
+
+  rag:
+    build:
+      context: ./rag
+    container_name: law-rag
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_LLM_MODEL: qwen3:8b
+      OLLAMA_EMBED_MODEL: qwen3-embedding:0.6b
+      TOKENIZER_MODEL_NAME: Qwen/Qwen3-8B
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+      scraper:
+        condition: service_completed_successfully
+    volumes:
+      - ./rag/app:/app
+  
+    ports:  
+      - "8000:8000"
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+
+  webapp:
+    build:
+      context: ./webapp
+    container_name: law-webapp
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:8000
+    depends_on:
+      rag:
+        condition: service_started
+    volumes:
+      - ./webapp:/app
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+
+volumes:
+  pgdata:
+  pgadmin_data:
+  ollama_data:
