@@ -1,4 +1,4 @@
-# Jogszabály-adatbázis és -feldolgozó – Docker projekt
+# Jogszabály-feldolgozó és lokális RAG alapú kérdés-válasz rendszer
 
 A projekt tartalma:
 - PostgreSQL + pgvector adatbázis
